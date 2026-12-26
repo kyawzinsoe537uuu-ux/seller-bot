@@ -18,11 +18,15 @@ bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 ACTIVE_SHARES = set()
 
 web_app = Flask(__name__)
+
 @web_app.route("/")
 def home():
     return "Seller Bot Online", 200
 
-threading.Thread(target=lambda: web_app.run(host="0.0.0.0", port=WEB_PORT, debug=False, use_reloader=False), daemon=True).start()
+threading.Thread(
+    target=lambda: web_app.run(host="0.0.0.0", port=WEB_PORT, debug=False, use_reloader=False),
+    daemon=True,
+).start()
 
 def is_staff(message):
     return bool(message.from_user and message.from_user.id in STAFF_IDS)
@@ -59,6 +63,14 @@ def extract_group_info(chat):
     username = (getattr(chat, "username", None) or "").strip()
     link = f"https://t.me/{username}" if username else ""
     return {"title": title, "username": f"@{username}" if username else "-", "link": link}
+
+def get_total_user_group_slots(db):
+    ug_map = db.get("user_groups", {})
+    total = 0
+    for _, g_list in ug_map.items():
+        if isinstance(g_list, list):
+            total += len(g_list)
+    return total
 
 def get_all_user_added_groups(db):
     ug_map = db.get("user_groups", {})
@@ -97,7 +109,6 @@ def track_entity(message):
             db["group_profiles"][str(chat.id)] = g_cur
             changed = True
 
-        # Bot မဟုတ်တဲ့ user က group ထဲ activity လုပ်ရင် user ထည့်ထားတဲ့ group အဖြစ် မှတ်မိမယ်
         if u and u.id and not getattr(u, "is_bot", False):
             ukey = str(u.id)
             u_glist = db["user_groups"].setdefault(ukey, [])
@@ -136,18 +147,23 @@ def send_long_text(chat_id, text, reply_markup=None):
         kb = reply_markup if i == len(parts) - 1 else None
         bot.send_message(chat_id, part, reply_markup=kb, disable_web_page_preview=True)
 
-SELLER_BOT_TEXT = (
-    "✨ <b>SELLER BOT • AUTO SHARE SYSTEM</b> ✨\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
-    "Bot ကို သင် Share ချင်တဲ့ Group များထဲ ထည့်ထားပြီး စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။\n"
-    "Bot Chat ထဲ <b>စာ / ပုံ / Video / Forward</b> ချပေးလိုက်တာနဲ့ Group အကုန်ကို အလိုအလျောက် Share ပေးပါမည်။\n\n"
-    "📌 <b>အသုံးပြုနည်း အဆင့်ဆင့်</b>\n"
-    "▫️ <b>အဆင့် ၁ —</b> Bot ကို Group များထဲ ထည့်ထားပါ။\n"
-    "▫️ <b>အဆင့် ၂ —</b> ဒီ Bot Chat ထဲ Share ချင်တဲ့ Post / စာ / ပုံကို ပို့ပေးပါ။\n"
-    "▫️ <b>အဆင့် ၃ —</b> Share ပြီးတာနဲ့ Bot Chat ထဲ Group Name / Link Report ကို ချက်ချင်းပြပေးမည်။\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━━\n"
-    "🛡️ <i>Fast • Reliable • Safe for Sellers</i>"
-)
+def build_start_text(db):
+    total_user_slots = get_total_user_group_slots(db)
+    total_bot_groups = len(db.get("groups", []))
+    return (
+        "✨ <b>SELLER BOT • AUTO SHARE SYSTEM</b> ✨\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"👤 <b>User များ ထည့်ထားသော Group ပေါင်းစု:</b> <code>{total_user_slots}</code> ခု\n"
+        f"📥 <b>Bot ရှိနေသော Group စုစုပေါင်း:</b> <code>{total_bot_groups}</code> ခု\n\n"
+        "Bot ကို သင် Share ချင်တဲ့ Group များထဲ ထည့်ထားပြီး စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။\n"
+        "Bot Chat ထဲ <b>စာ / ပုံ / Video / Forward</b> ချပေးလိုက်တာနဲ့ Group အကုန်ကို အလိုအလျောက် Share ပေးပါမည်။\n\n"
+        "📌 <b>အသုံးပြုနည်း အဆင့်ဆင့်</b>\n"
+        "▫️ <b>အဆင့် ၁ —</b> Bot ကို Group များထဲ ထည့်ထားပါ။\n"
+        "▫️ <b>အဆင့် ၂ —</b> ဒီ Bot Chat ထဲ Share ချင်တဲ့ Post / စာ / ပုံကို ပို့ပေးပါ။\n"
+        "▫️ <b>အဆင့် ၃ —</b> Share ပြီးတာနဲ့ Bot Chat ထဲ Share Report ကို ချက်ချင်းပြပေးမည်။\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "🛡️ <i>Fast • Reliable • Safe for Sellers</i>"
+    )
 
 def contact_kb():
     kb = InlineKeyboardMarkup(row_width=1)
@@ -163,7 +179,8 @@ def cmd_start(message):
         track_entity(message)
         return
     track_entity(message)
-    bot.send_message(message.chat.id, SELLER_BOT_TEXT, reply_markup=contact_kb(), disable_web_page_preview=True)
+    db = load_db()
+    bot.send_message(message.chat.id, build_start_text(db), reply_markup=contact_kb(), disable_web_page_preview=True)
 
 @bot.message_handler(commands=["users", "user", "stats"])
 def cmd_users(message):
@@ -174,14 +191,16 @@ def cmd_users(message):
     total_users = len(db.get("bot_users", []))
     all_group_ids = list(db.get("groups", []))
     user_added_gids = get_all_user_added_groups(db)
+    total_user_slots = get_total_user_group_slots(db)
     g_profiles = db.get("group_profiles", {})
     delay_sec = db.get("delay_sec", DEFAULT_DELAY_SEC)
 
     lines = [
         "👑 <b>OWNER / ADMIN သီးသန့်</b>\n",
         f"• /start နှိပ်ထားသူ: <code>{total_users}</code> ယောက်",
-        f"• User ထည့်ထားသော Group: <code>{len(user_added_gids)}</code> ခု",
-        f"• Group စုစုပေါင်း: <code>{len(all_group_ids)}</code> ခု",
+        f"• User များ ထည့်ထားသော Group ပေါင်းစု: <code>{total_user_slots}</code> ခု",
+        f"• User ထည့်ထားသော Group (သီးခြား): <code>{len(user_added_gids)}</code> ခု",
+        f"• Bot ရှိနေသော Group စုစုပေါင်း: <code>{len(all_group_ids)}</code> ခု",
         f"• Share Delay: <code>{delay_sec}</code> စက္ကန့်",
         "• User စာရင်းကြည့်ရန်: <code>/userlist</code>\n",
     ]
@@ -208,16 +227,20 @@ def cmd_userlist(message):
     uids = list(db.get("bot_users", []))
     profiles = db.get("user_profiles", {})
     ug_map = db.get("user_groups", {})
+    total_user_slots = get_total_user_group_slots(db)
     if not uids:
         bot.send_message(message.chat.id, "👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း</b>\n\nUser မရှိသေးပါ။")
         return
-    lines = [f"👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း ({len(uids)} ယောက်)</b>\n"]
+    lines = [
+        f"👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း ({len(uids)} ယောက်)</b>",
+        f"📊 <b>User များ ထည့်ထားသော Group ပေါင်းစု:</b> <code>{total_user_slots}</code> ခု\n",
+    ]
     for idx, uid in enumerate(uids, 1):
         p = profiles.get(str(uid), {})
         name = p.get("name", "User")
         uname = p.get("username", "-")
         ug_count = len(ug_map.get(str(uid), []))
-        lines.append(f"{idx}. <b>{name}</b> ({uname}) — <code>{uid}</code> | Group: <code>{ug_count}</code>")
+        lines.append(f"{idx}. <b>{name}</b> ({uname}) — <code>{uid}</code> | Group: <code>{ug_count}</code> ခု")
     send_long_text(message.chat.id, "\n".join(lines), reply_markup=contact_kb())
 
 @bot.message_handler(commands=["setdelay"])
@@ -235,7 +258,10 @@ def cmd_setdelay(message):
     save_db(db)
     bot.send_message(message.chat.id, f"✅ Share delay ကို <code>{val}</code> စက္ကန့် သတ်မှတ်ပြီးပါပြီ။")
 
-@bot.message_handler(content_types=["new_chat_members", "text", "photo", "video", "document", "audio", "voice", "animation", "sticker"], func=lambda m: m.chat.type in ["group", "supergroup"])
+@bot.message_handler(
+    content_types=["new_chat_members", "text", "photo", "video", "document", "audio", "voice", "animation", "sticker"],
+    func=lambda m: m.chat.type in ["group", "supergroup"],
+)
 def on_group_activity(message):
     track_entity(message)
 
@@ -249,6 +275,7 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
         db = load_db()
         group_ids = list(db.get("groups", []))
         user_added_gids = get_all_user_added_groups(db)
+        total_user_slots = get_total_user_group_slots(db)
         g_profiles = db.get("group_profiles", {})
         delay_sec = max(0, min(60, int(db.get("delay_sec", DEFAULT_DELAY_SEC))))
         total_groups = len(group_ids)
@@ -283,7 +310,7 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
 
         report_lines = [
             "💬 <b>BOT CHAT • SHARE REPORT</b>\n",
-            f"👤 <b>User ထည့်ထားသော Group:</b> <code>{len(user_added_gids)}</code> ခု",
+            f"👤 <b>User များ ထည့်ထားသော Group ပေါင်းစု:</b> <code>{total_user_slots}</code> ခု",
             f"📥 <b>Group စုစုပေါင်း:</b> <code>{total_groups}</code> ခု",
             f"📤 <b>Share ပြီးသော Group:</b> <code>{len(shared_items)}</code> ခု",
             f"⚠️ <b>မရောက်သော Group:</b> <code>{len(failed_items)}</code> ခု",
@@ -318,7 +345,10 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
     finally:
         ACTIVE_SHARES.discard(uid)
 
-@bot.message_handler(content_types=["text", "photo", "video", "document", "audio", "voice", "animation", "sticker"], func=lambda m: m.chat.type == "private")
+@bot.message_handler(
+    content_types=["text", "photo", "video", "document", "audio", "voice", "animation", "sticker"],
+    func=lambda m: m.chat.type == "private",
+)
 def on_private_message(message):
     track_entity(message)
     uid = message.from_user.id
@@ -332,7 +362,11 @@ def on_private_message(message):
     )
 
     if is_forwarded:
-        src_chat = getattr(getattr(message, "forward_from_chat", None), "id", None) or getattr(getattr(message, "forward_from", None), "id", None) or message.chat.id
+        src_chat = (
+            getattr(getattr(message, "forward_from_chat", None), "id", None)
+            or getattr(getattr(message, "forward_from", None), "id", None)
+            or message.chat.id
+        )
         src_msg_id = getattr(message, "forward_from_message_id", None) or message.message_id
         share_to_bot_groups(message.chat.id, uid, "forward", from_chat_id=src_chat, message_id=src_msg_id)
         return
