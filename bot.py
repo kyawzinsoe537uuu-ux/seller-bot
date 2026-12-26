@@ -116,7 +116,7 @@ SELLER_BOT_TEXT = (
     "📌 <b>အသုံးပြုနည်း အဆင့်ဆင့်</b>\n"
     "▫️ <b>အဆင့် ၁ —</b> Bot ကို Group များထဲ ထည့်ထားပါ။\n"
     "▫️ <b>အဆင့် ၂ —</b> ဒီ Bot Chat ထဲ Share ချင်တဲ့ Post / စာ / ပုံကို ပို့ပေးပါ။\n"
-    "▫️ <b>အဆင့် ၃ —</b> Group ဘယ်နှစ်ခု Share ပြီးလဲ နဲ့ Group Name / Link Report ကို ချက်ချင်းပြပေးမည်။\n\n"
+    "▫️ <b>အဆင့် ၃ —</b> Share ပြီးတာနဲ့ Bot Chat ထဲ Group Name / Link Report ကို ချက်ချင်းပြပေးမည်။\n\n"
     "━━━━━━━━━━━━━━━━━━━━━━\n"
     "🛡️ <i>Fast • Reliable • Safe for Sellers</i>"
 )
@@ -241,7 +241,7 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
                 time.sleep(delay_sec)
 
         report_lines = [
-            "✅ <b>SHARE REPORT</b>\n",
+            "💬 <b>BOT CHAT • SHARE REPORT</b>\n",
             f"📥 <b>Group စုစုပေါင်း:</b> <code>{total_groups}</code> ခု",
             f"📤 <b>Share ပြီးသော Group:</b> <code>{len(shared_items)}</code> ခု",
             f"⚠️ <b>မရောက်သော Group:</b> <code>{len(failed_items)}</code> ခု",
