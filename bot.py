@@ -36,11 +36,19 @@ def load_db():
                 data.setdefault("user_profiles", {})
                 data.setdefault("groups", [])
                 data.setdefault("group_profiles", {})
+                data.setdefault("user_groups", {})
                 data.setdefault("delay_sec", DEFAULT_DELAY_SEC)
                 return data
         except Exception:
             pass
-    return {"bot_users": [], "user_profiles": {}, "groups": [], "group_profiles": {}, "delay_sec": DEFAULT_DELAY_SEC}
+    return {
+        "bot_users": [],
+        "user_profiles": {},
+        "groups": [],
+        "group_profiles": {},
+        "user_groups": {},
+        "delay_sec": DEFAULT_DELAY_SEC,
+    }
 
 def save_db(data):
     with open(DB_FILE, "w", encoding="utf-8") as f:
@@ -51,6 +59,16 @@ def extract_group_info(chat):
     username = (getattr(chat, "username", None) or "").strip()
     link = f"https://t.me/{username}" if username else ""
     return {"title": title, "username": f"@{username}" if username else "-", "link": link}
+
+def get_all_user_added_groups(db):
+    ug_map = db.get("user_groups", {})
+    gids = []
+    for _, g_list in ug_map.items():
+        if isinstance(g_list, list):
+            for gid in g_list:
+                if gid not in gids:
+                    gids.append(gid)
+    return gids
 
 def track_entity(message):
     db = load_db()
@@ -67,6 +85,7 @@ def track_entity(message):
         if prev != cur:
             db["user_profiles"][str(u.id)] = cur
             changed = True
+
     chat = message.chat
     if chat and chat.type in ["group", "supergroup"]:
         if chat.id not in db["groups"]:
@@ -77,6 +96,15 @@ def track_entity(message):
         if g_prev != g_cur:
             db["group_profiles"][str(chat.id)] = g_cur
             changed = True
+
+        # Bot မဟုတ်တဲ့ user က group ထဲ activity လုပ်ရင် user ထည့်ထားတဲ့ group အဖြစ် မှတ်မိမယ်
+        if u and u.id and not getattr(u, "is_bot", False):
+            ukey = str(u.id)
+            u_glist = db["user_groups"].setdefault(ukey, [])
+            if chat.id not in u_glist:
+                u_glist.append(chat.id)
+                changed = True
+
     if changed:
         save_db(db)
 
@@ -144,21 +172,31 @@ def cmd_users(message):
         return
     db = load_db()
     total_users = len(db.get("bot_users", []))
-    group_ids = list(db.get("groups", []))
+    all_group_ids = list(db.get("groups", []))
+    user_added_gids = get_all_user_added_groups(db)
     g_profiles = db.get("group_profiles", {})
     delay_sec = db.get("delay_sec", DEFAULT_DELAY_SEC)
 
     lines = [
         "👑 <b>OWNER / ADMIN သီးသန့်</b>\n",
         f"• /start နှိပ်ထားသူ: <code>{total_users}</code> ယောက်",
-        f"• Group စုစုပေါင်း: <code>{len(group_ids)}</code> ခု",
+        f"• User ထည့်ထားသော Group: <code>{len(user_added_gids)}</code> ခု",
+        f"• Group စုစုပေါင်း: <code>{len(all_group_ids)}</code> ခု",
         f"• Share Delay: <code>{delay_sec}</code> စက္ကန့်",
         "• User စာရင်းကြည့်ရန်: <code>/userlist</code>\n",
     ]
-    if group_ids:
-        lines.append("📌 <b>GROUP စာရင်း</b>")
-        for i, gid in enumerate(group_ids, 1):
+
+    if user_added_gids:
+        lines.append("👤 <b>USER ထည့်ထားသော GROUP စာရင်း</b>")
+        for i, gid in enumerate(user_added_gids, 1):
             lines.append(f"{i}. {format_group_label(gid, g_profiles)}")
+        lines.append("")
+
+    if all_group_ids:
+        lines.append("📌 <b>GROUP စုစုပေါင်း စာရင်း</b>")
+        for i, gid in enumerate(all_group_ids, 1):
+            lines.append(f"{i}. {format_group_label(gid, g_profiles)}")
+
     send_long_text(message.chat.id, "\n".join(lines), reply_markup=contact_kb())
 
 @bot.message_handler(commands=["userlist"])
@@ -169,6 +207,7 @@ def cmd_userlist(message):
     db = load_db()
     uids = list(db.get("bot_users", []))
     profiles = db.get("user_profiles", {})
+    ug_map = db.get("user_groups", {})
     if not uids:
         bot.send_message(message.chat.id, "👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း</b>\n\nUser မရှိသေးပါ။")
         return
@@ -177,7 +216,8 @@ def cmd_userlist(message):
         p = profiles.get(str(uid), {})
         name = p.get("name", "User")
         uname = p.get("username", "-")
-        lines.append(f"{idx}. <b>{name}</b> ({uname}) — <code>{uid}</code>")
+        ug_count = len(ug_map.get(str(uid), []))
+        lines.append(f"{idx}. <b>{name}</b> ({uname}) — <code>{uid}</code> | Group: <code>{ug_count}</code>")
     send_long_text(message.chat.id, "\n".join(lines), reply_markup=contact_kb())
 
 @bot.message_handler(commands=["setdelay"])
@@ -208,6 +248,7 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
     try:
         db = load_db()
         group_ids = list(db.get("groups", []))
+        user_added_gids = get_all_user_added_groups(db)
         g_profiles = db.get("group_profiles", {})
         delay_sec = max(0, min(60, int(db.get("delay_sec", DEFAULT_DELAY_SEC))))
         total_groups = len(group_ids)
@@ -242,10 +283,16 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
 
         report_lines = [
             "💬 <b>BOT CHAT • SHARE REPORT</b>\n",
+            f"👤 <b>User ထည့်ထားသော Group:</b> <code>{len(user_added_gids)}</code> ခု",
             f"📥 <b>Group စုစုပေါင်း:</b> <code>{total_groups}</code> ခု",
             f"📤 <b>Share ပြီးသော Group:</b> <code>{len(shared_items)}</code> ခု",
             f"⚠️ <b>မရောက်သော Group:</b> <code>{len(failed_items)}</code> ခု",
         ]
+
+        if user_added_gids:
+            report_lines.append("\n👤 <b>User ထည့်ထားသော Group များ:</b>")
+            for i, gid in enumerate(user_added_gids, 1):
+                report_lines.append(f"{i}. {format_group_label(gid, g_profiles)}")
 
         if shared_items:
             report_lines.append("\n📤 <b>Share ရောက်သော Group များ:</b>")
