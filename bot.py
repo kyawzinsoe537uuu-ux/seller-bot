@@ -2,9 +2,14 @@ import os, json, time, threading, telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 from flask import Flask
 
-BOT_TOKEN = "9132425133:AAG3c5odnz9lvObUhweabUGL5za9uQgvNt8"
+BOT_TOKEN = "9147031108:AAEFWbuu-Ohyl_G75NkB3upqoc5iDLDnrfE"
 OWNER_ID = 8798123736
-OWNER_CONTACT_URL = "https://t.me/NAK_2027_BOT"
+ADMIN_ID = 9006724545
+STAFF_IDS = [OWNER_ID, ADMIN_ID]
+
+OWNER_CONTACT_URL = "https://t.me/Xghksj"
+ADMIN_CONTACT_URL = "https://t.me/NAK_2027_BOT"
+
 DB_FILE = "seller_bot_db.json"
 DEFAULT_DELAY_SEC = 2
 WEB_PORT = int(os.environ.get("PORT", "8080"))
@@ -19,6 +24,9 @@ def home():
 
 threading.Thread(target=lambda: web_app.run(host="0.0.0.0", port=WEB_PORT, debug=False, use_reloader=False), daemon=True).start()
 
+def is_staff(message):
+    return bool(message.from_user and message.from_user.id in STAFF_IDS)
+
 def load_db():
     if os.path.exists(DB_FILE):
         try:
@@ -29,7 +37,8 @@ def load_db():
                 data.setdefault("groups", [])
                 data.setdefault("delay_sec", DEFAULT_DELAY_SEC)
                 return data
-        except Exception: pass
+        except Exception:
+            pass
     return {"bot_users": [], "user_profiles": {}, "groups": [], "delay_sec": DEFAULT_DELAY_SEC}
 
 def save_db(data):
@@ -68,9 +77,12 @@ SELLER_BOT_TEXT = (
     "🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။"
 )
 
-def owner_only_kb():
+def contact_kb():
     kb = InlineKeyboardMarkup(row_width=1)
-    kb.add(InlineKeyboardButton("👑 Owner သို့ဆက်သွယ်ရန်", url=OWNER_CONTACT_URL))
+    kb.add(
+        InlineKeyboardButton("👑 Owner သို့ဆက်သွယ်ရန်", url=OWNER_CONTACT_URL),
+        InlineKeyboardButton("🛡️ Admin သို့ဆက်သွယ်ရန်", url=ADMIN_CONTACT_URL),
+    )
     return kb
 
 @bot.message_handler(commands=["start", "help"])
@@ -79,12 +91,12 @@ def cmd_start(message):
         track_entity(message)
         return
     track_entity(message)
-    bot.send_message(message.chat.id, SELLER_BOT_TEXT, reply_markup=owner_only_kb())
+    bot.send_message(message.chat.id, SELLER_BOT_TEXT, reply_markup=contact_kb())
 
-@bot.message_handler(commands=["users", "stats"])
+@bot.message_handler(commands=["users", "user", "stats"])
 def cmd_users(message):
     track_entity(message)
-    if message.chat.type != "private" or message.from_user.id != OWNER_ID:
+    if message.chat.type != "private" or not is_staff(message):
         return
     db = load_db()
     total_users = len(db.get("bot_users", []))
@@ -92,26 +104,26 @@ def cmd_users(message):
     delay_sec = db.get("delay_sec", DEFAULT_DELAY_SEC)
     bot.send_message(
         message.chat.id,
-        f"👑 <b>OWNER သီးသန့်</b>\n\n"
-        f"• User သုံးထားသူ: <code>{total_users}</code> ယောက်\n"
+        f"👑 <b>OWNER / ADMIN သီးသန့်</b>\n\n"
+        f"• /start နှိပ်ထားသူ: <code>{total_users}</code> ယောက်\n"
         f"• Group စုစုပေါင်း: <code>{total_groups}</code> ခု\n"
         f"• Share Delay: <code>{delay_sec}</code> စက္ကန့်\n"
         f"• User စာရင်းကြည့်ရန်: <code>/userlist</code>",
-        reply_markup=owner_only_kb(),
+        reply_markup=contact_kb(),
     )
 
 @bot.message_handler(commands=["userlist"])
 def cmd_userlist(message):
     track_entity(message)
-    if message.chat.type != "private" or message.from_user.id != OWNER_ID:
+    if message.chat.type != "private" or not is_staff(message):
         return
     db = load_db()
     uids = list(db.get("bot_users", []))
     profiles = db.get("user_profiles", {})
     if not uids:
-        bot.send_message(message.chat.id, "👑 <b>OWNER သီးသန့် • USER စာရင်း</b>\n\nUser မရှိသေးပါ။")
+        bot.send_message(message.chat.id, "👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း</b>\n\nUser မရှိသေးပါ။")
         return
-    lines = [f"👑 <b>OWNER သီးသန့် • USER စာရင်း ({len(uids)} ယောက်)</b>\n"]
+    lines = [f"👑 <b>OWNER / ADMIN သီးသန့် • USER စာရင်း ({len(uids)} ယောက်)</b>\n"]
     for idx, uid in enumerate(uids, 1):
         p = profiles.get(str(uid), {})
         name = p.get("name", "User")
@@ -122,7 +134,7 @@ def cmd_userlist(message):
 @bot.message_handler(commands=["setdelay"])
 def cmd_setdelay(message):
     track_entity(message)
-    if message.chat.type != "private" or message.from_user.id != OWNER_ID:
+    if message.chat.type != "private" or not is_staff(message):
         return
     parts = (message.text or "").strip().split()
     if len(parts) < 2 or not parts[1].isdigit():
@@ -155,7 +167,10 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
         for idx, gid in enumerate(group_ids):
             try:
                 if kind == "forward" and from_chat_id and message_id:
-                    bot.forward_message(gid, from_chat_id, message_id)
+                    try:
+                        bot.forward_message(gid, from_chat_id, message_id)
+                    except Exception:
+                        bot.copy_message(gid, sender_chat_id, message_id)
                 elif kind == "photo" and file_id:
                     bot.send_photo(gid, file_id, caption=text or None)
                 elif kind == "video" and file_id:
@@ -182,7 +197,7 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
             f"⚠️ <b>မရောက်သော Group:</b> <code>{failed_count}</code> ခု\n\n"
             "🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။"
         )
-        bot.edit_message_text(report, sender_chat_id, wait.message_id, reply_markup=owner_only_kb())
+        bot.edit_message_text(report, sender_chat_id, wait.message_id, reply_markup=contact_kb())
     finally:
         ACTIVE_SHARES.discard(uid)
 
@@ -200,7 +215,9 @@ def on_private_message(message):
     )
 
     if is_forwarded:
-        share_to_bot_groups(message.chat.id, uid, "forward", from_chat_id=message.chat.id, message_id=message.message_id)
+        src_chat = getattr(getattr(message, "forward_from_chat", None), "id", None) or getattr(getattr(message, "forward_from", None), "id", None) or message.chat.id
+        src_msg_id = getattr(message, "forward_from_message_id", None) or message.message_id
+        share_to_bot_groups(message.chat.id, uid, "forward", from_chat_id=src_chat, message_id=src_msg_id)
         return
     if message.content_type == "photo" and message.photo:
         share_to_bot_groups(message.chat.id, uid, "photo", text=(message.caption or "").strip(), file_id=message.photo[-1].file_id, message_id=message.message_id)
