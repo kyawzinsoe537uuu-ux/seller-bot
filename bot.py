@@ -35,15 +35,22 @@ def load_db():
                 data.setdefault("bot_users", [])
                 data.setdefault("user_profiles", {})
                 data.setdefault("groups", [])
+                data.setdefault("group_profiles", {})
                 data.setdefault("delay_sec", DEFAULT_DELAY_SEC)
                 return data
         except Exception:
             pass
-    return {"bot_users": [], "user_profiles": {}, "groups": [], "delay_sec": DEFAULT_DELAY_SEC}
+    return {"bot_users": [], "user_profiles": {}, "groups": [], "group_profiles": {}, "delay_sec": DEFAULT_DELAY_SEC}
 
 def save_db(data):
     with open(DB_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+def extract_group_info(chat):
+    title = (getattr(chat, "title", None) or "").strip() or f"Group {chat.id}"
+    username = (getattr(chat, "username", None) or "").strip()
+    link = f"https://t.me/{username}" if username else ""
+    return {"title": title, "username": f"@{username}" if username else "-", "link": link}
 
 def track_entity(message):
     db = load_db()
@@ -60,21 +67,58 @@ def track_entity(message):
         if prev != cur:
             db["user_profiles"][str(u.id)] = cur
             changed = True
-    if message.chat and message.chat.type in ["group", "supergroup"] and message.chat.id not in db["groups"]:
-        db["groups"].append(message.chat.id)
-        changed = True
+    chat = message.chat
+    if chat and chat.type in ["group", "supergroup"]:
+        if chat.id not in db["groups"]:
+            db["groups"].append(chat.id)
+            changed = True
+        g_cur = extract_group_info(chat)
+        g_prev = db["group_profiles"].get(str(chat.id))
+        if g_prev != g_cur:
+            db["group_profiles"][str(chat.id)] = g_cur
+            changed = True
     if changed:
         save_db(db)
 
+def format_group_label(gid, profiles):
+    info = profiles.get(str(gid), {})
+    title = info.get("title") or f"Group {gid}"
+    link = (info.get("link") or "").strip()
+    if link:
+        return f"<b>{title}</b> — <a href=\"{link}\">{link}</a>"
+    return f"<b>{title}</b> (<code>{gid}</code>)"
+
+def send_long_text(chat_id, text, reply_markup=None):
+    limit = 3900
+    if len(text) <= limit:
+        bot.send_message(chat_id, text, reply_markup=reply_markup, disable_web_page_preview=True)
+        return
+    parts = []
+    cur = ""
+    for line in text.split("\n"):
+        add = line + "\n"
+        if len(cur) + len(add) > limit:
+            parts.append(cur.rstrip())
+            cur = add
+        else:
+            cur += add
+    if cur.strip():
+        parts.append(cur.rstrip())
+    for i, part in enumerate(parts):
+        kb = reply_markup if i == len(parts) - 1 else None
+        bot.send_message(chat_id, part, reply_markup=kb, disable_web_page_preview=True)
+
 SELLER_BOT_TEXT = (
-    "<b>Seller Bot</b>\n\n"
-    "Bot ကို Group များထဲ ထည့်ထားပြီး စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။\n"
-    "Bot Chat ထဲ စာ / ပုံ / Forward ချပေးလိုက်တာနဲ့ Bot ထည့်ထားတဲ့ Group အကုန်ကို တန်း Share ပေးပါမည်။\n\n"
-    "<b>Seller bot အသုံးပြုနည်း</b>\n\n"
-    "1️⃣ Bot ကို သင် Share ချင်တဲ့ Group များထဲ ထည့်ထားပါ။\n"
-    "2️⃣ ဒီ Bot Chat ထဲ စာ / ပုံ / Forward ချပေးလိုက်ရုံဖြင့် Bot ရှိနေတဲ့ Group အကုန်ကို သတ်မှတ်အချိန်အတိုင်း Share ပေးပါမည်။\n"
-    "3️⃣ Share ပြီးတာနဲ့ Group ဘယ်နှစ်ခု ရှိလဲ နဲ့ Group ဘယ်နှစ်ခု Share ပြီးပြီလဲ ချက်ချင်းပြပေးမည်။\n\n"
-    "🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။"
+    "✨ <b>SELLER BOT • AUTO SHARE SYSTEM</b> ✨\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    "Bot ကို သင် Share ချင်တဲ့ Group များထဲ ထည့်ထားပြီး စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။\n"
+    "Bot Chat ထဲ <b>စာ / ပုံ / Video / Forward</b> ချပေးလိုက်တာနဲ့ Group အကုန်ကို အလိုအလျောက် Share ပေးပါမည်။\n\n"
+    "📌 <b>အသုံးပြုနည်း အဆင့်ဆင့်</b>\n"
+    "▫️ <b>အဆင့် ၁ —</b> Bot ကို Group များထဲ ထည့်ထားပါ။\n"
+    "▫️ <b>အဆင့် ၂ —</b> ဒီ Bot Chat ထဲ Share ချင်တဲ့ Post / စာ / ပုံကို ပို့ပေးပါ။\n"
+    "▫️ <b>အဆင့် ၃ —</b> Group ဘယ်နှစ်ခု Share ပြီးလဲ နဲ့ Group Name / Link Report ကို ချက်ချင်းပြပေးမည်။\n\n"
+    "━━━━━━━━━━━━━━━━━━━━━━\n"
+    "🛡️ <i>Fast • Reliable • Safe for Sellers</i>"
 )
 
 def contact_kb():
@@ -91,7 +135,7 @@ def cmd_start(message):
         track_entity(message)
         return
     track_entity(message)
-    bot.send_message(message.chat.id, SELLER_BOT_TEXT, reply_markup=contact_kb())
+    bot.send_message(message.chat.id, SELLER_BOT_TEXT, reply_markup=contact_kb(), disable_web_page_preview=True)
 
 @bot.message_handler(commands=["users", "user", "stats"])
 def cmd_users(message):
@@ -100,17 +144,22 @@ def cmd_users(message):
         return
     db = load_db()
     total_users = len(db.get("bot_users", []))
-    total_groups = len(db.get("groups", []))
+    group_ids = list(db.get("groups", []))
+    g_profiles = db.get("group_profiles", {})
     delay_sec = db.get("delay_sec", DEFAULT_DELAY_SEC)
-    bot.send_message(
-        message.chat.id,
-        f"👑 <b>OWNER / ADMIN သီးသန့်</b>\n\n"
-        f"• /start နှိပ်ထားသူ: <code>{total_users}</code> ယောက်\n"
-        f"• Group စုစုပေါင်း: <code>{total_groups}</code> ခု\n"
-        f"• Share Delay: <code>{delay_sec}</code> စက္ကန့်\n"
-        f"• User စာရင်းကြည့်ရန်: <code>/userlist</code>",
-        reply_markup=contact_kb(),
-    )
+
+    lines = [
+        "👑 <b>OWNER / ADMIN သီးသန့်</b>\n",
+        f"• /start နှိပ်ထားသူ: <code>{total_users}</code> ယောက်",
+        f"• Group စုစုပေါင်း: <code>{len(group_ids)}</code> ခု",
+        f"• Share Delay: <code>{delay_sec}</code> စက္ကန့်",
+        "• User စာရင်းကြည့်ရန်: <code>/userlist</code>\n",
+    ]
+    if group_ids:
+        lines.append("📌 <b>GROUP စာရင်း</b>")
+        for i, gid in enumerate(group_ids, 1):
+            lines.append(f"{i}. {format_group_label(gid, g_profiles)}")
+    send_long_text(message.chat.id, "\n".join(lines), reply_markup=contact_kb())
 
 @bot.message_handler(commands=["userlist"])
 def cmd_userlist(message):
@@ -129,7 +178,7 @@ def cmd_userlist(message):
         name = p.get("name", "User")
         uname = p.get("username", "-")
         lines.append(f"{idx}. <b>{name}</b> ({uname}) — <code>{uid}</code>")
-    bot.send_message(message.chat.id, "\n".join(lines))
+    send_long_text(message.chat.id, "\n".join(lines), reply_markup=contact_kb())
 
 @bot.message_handler(commands=["setdelay"])
 def cmd_setdelay(message):
@@ -159,10 +208,11 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
     try:
         db = load_db()
         group_ids = list(db.get("groups", []))
+        g_profiles = db.get("group_profiles", {})
         delay_sec = max(0, min(60, int(db.get("delay_sec", DEFAULT_DELAY_SEC))))
         total_groups = len(group_ids)
-        shared_count = 0
-        failed_count = 0
+        shared_items = []
+        failed_items = []
 
         for idx, gid in enumerate(group_ids):
             try:
@@ -183,21 +233,38 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
                     bot.send_message(gid, text)
                 else:
                     bot.copy_message(gid, sender_chat_id, message_id)
-                shared_count += 1
+                shared_items.append(format_group_label(gid, g_profiles))
             except Exception:
-                failed_count += 1
+                failed_items.append(format_group_label(gid, g_profiles))
 
             if delay_sec > 0 and idx < total_groups - 1:
                 time.sleep(delay_sec)
 
-        report = (
-            "✅ <b>SHARE REPORT</b>\n\n"
-            f"📥 <b>Group စုစုပေါင်း:</b> <code>{total_groups}</code> ခု\n"
-            f"📤 <b>Share ပြီးသော Group:</b> <code>{shared_count}</code> ခု\n"
-            f"⚠️ <b>မရောက်သော Group:</b> <code>{failed_count}</code> ခု\n\n"
-            "🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။"
-        )
-        bot.edit_message_text(report, sender_chat_id, wait.message_id, reply_markup=contact_kb())
+        report_lines = [
+            "✅ <b>SHARE REPORT</b>\n",
+            f"📥 <b>Group စုစုပေါင်း:</b> <code>{total_groups}</code> ခု",
+            f"📤 <b>Share ပြီးသော Group:</b> <code>{len(shared_items)}</code> ခု",
+            f"⚠️ <b>မရောက်သော Group:</b> <code>{len(failed_items)}</code> ခု",
+        ]
+
+        if shared_items:
+            report_lines.append("\n📤 <b>Share ရောက်သော Group များ:</b>")
+            for i, item in enumerate(shared_items, 1):
+                report_lines.append(f"{i}. {item}")
+
+        if failed_items:
+            report_lines.append("\n⚠️ <b>မရောက်သော Group များ:</b>")
+            for i, item in enumerate(failed_items, 1):
+                report_lines.append(f"{i}. {item}")
+
+        report_lines.append("\n🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။")
+        full_report = "\n".join(report_lines)
+
+        try:
+            bot.delete_message(sender_chat_id, wait.message_id)
+        except Exception:
+            pass
+        send_long_text(sender_chat_id, full_report, reply_markup=contact_kb())
     finally:
         ACTIVE_SHARES.discard(uid)
 
