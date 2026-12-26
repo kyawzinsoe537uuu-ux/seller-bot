@@ -85,8 +85,8 @@ def format_group_label(gid, profiles):
     title = info.get("title") or f"Group {gid}"
     link = (info.get("link") or "").strip()
     if link:
-        return f"<b>{title}</b> — <a href=\"{link}\">{link}</a>"
-    return f"<b>{title}</b> (<code>{gid}</code>)"
+        return f"<b>{title}</b>\n🔗 {link}"
+    return f"<b>{title}</b>\n🆔 <code>{gid}</code> (Private / No Link)"
 
 def send_long_text(chat_id, text, reply_markup=None):
     limit = 3900
@@ -256,6 +256,9 @@ def share_to_bot_groups(sender_chat_id, uid, kind, text="", file_id="", from_cha
             report_lines.append("\n⚠️ <b>မရောက်သော Group များ:</b>")
             for i, item in enumerate(failed_items, 1):
                 report_lines.append(f"{i}. {item}")
+
+        if total_groups == 0:
+            report_lines.append("\nℹ️ Group မှတ်မိမထားသေးပါ။ Group ထဲ စာတစ်ကြောင်း ရိုက်ထည့်ပြီး ထပ်စမ်းပါ။")
 
         report_lines.append("\n🔒 စိတ်ချလက်ခံ အသုံးပြုနိုင်ပါသည်။")
         full_report = "\n".join(report_lines)
